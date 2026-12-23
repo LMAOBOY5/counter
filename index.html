@@ -123,11 +123,11 @@ dialog::backdrop { background: rgb(6 32 39 / .6); }
     <p class="notice" id="notice" role="status" hidden></p>
     <div class="totals">
       <div class="total">
-        <div class="label"><h1>Просмотры</h1><span id="viewsUp"></span></div>
+        <div class="label"><h1>Просмотры видео</h1><span id="viewsUp"></span></div>
         <div class="big" id="views"></div>
       </div>
       <div class="total">
-        <div class="label"><h2>Из них Shorts</h2><span id="shortsUp"></span></div>
+        <div class="label"><h2>Просмотры Shorts</h2><span id="shortsUp"></span></div>
         <div class="big" id="shorts"></div>
       </div>
       <div class="total">
@@ -293,12 +293,15 @@ async function countShorts(id) {
 async function refreshShorts() {
   if (shortsBusy || isDemo() || Date.now() < shortsRetry) return;
   const due = Date.now() >= shorts.next;
-  const todo = channels.filter(c => due || !shorts.ch[c.id]);
+  const todo = channels.filter(c => due || shorts.ch[c.id]?.video == null);
   if (!todo.length) return;
   shortsBusy = true;
   try {
     for (const c of todo) {
-      shorts.ch[c.id] = await countShorts(c.id);
+      const got = await countShorts(c.id);
+      // Просмотры видео = все просмотры канала минус Shorts, снятые в один момент
+      got.video = Math.max(0, (data.find(d => d.id === c.id)?.views || 0) - got.views);
+      shorts.ch[c.id] = got;
       save('shorts', shorts);
       render();
     }
@@ -394,7 +397,7 @@ function growth(list, field) {
     const b = base.ch[c.id];
     if (!b || b[field] == null || c[field] == null) continue;
     sum += c[field] - b[field];
-    since = Math.min(since, field === 'shorts' ? b.shortsT : b.t);
+    since = Math.min(since, b[field + 'T'] ?? b.t);
   }
   return sum ? `${sum > 0 ? '+' : '−'}${fmt(Math.abs(sum))} с ${time(since)}` : '';
 }
@@ -403,8 +406,8 @@ function makeRow(c) {
   const el = document.createElement('article');
   el.className = 'row';
   el.innerHTML = `<div class="who"><div class="avatar"></div><div><div class="name"></div><div class="sub info"></div></div></div>
-    <div><div class="num v"></div><div class="sub">просмотров <span class="up vu"></span></div></div>
-    <div><div class="num h"></div><div class="sub">из них Shorts <span class="up hu"></span></div></div>
+    <div><div class="num v"></div><div class="sub">просмотров видео <span class="up vu"></span></div></div>
+    <div><div class="num h"></div><div class="sub">просмотров Shorts <span class="up hu"></span></div></div>
     <div><div class="num s"></div><div class="sub">подписчиков <span class="up su"></span></div></div>`;
   const av = el.querySelector('.avatar');
   av.textContent = c.title.replace(/^Пример: /, '').charAt(0).toUpperCase();
@@ -419,19 +422,32 @@ function makeRow(c) {
 }
 
 function render() {
-  const list = data.map(c => ({ ...c, shorts: c.shorts ?? shorts.ch[c.id]?.views })).sort((a, b) => b.views - a.views);
-  for (const c of list) { // точка отсчёта прироста Shorts
+  const list = data.map(c => {
+    if (c.shorts != null) return { ...c, video: c.views - c.shorts }; // демо
+    const sh = shorts.ch[c.id];
+    if (sh?.video == null) return c;
+    // Без Shorts цифра живая. С Shorts обе меняются вместе при пересчёте,
+    // иначе новые просмотры Shorts временно попадали бы в просмотры видео.
+    return { ...c, shorts: sh.views, video: sh.views ? sh.video : c.views };
+  }).sort((a, b) => (b.video ?? b.views) - (a.video ?? a.views));
+  for (const c of list) { // точка отсчёта прироста
     const b = base.ch[c.id];
-    if (b && b.shorts == null && c.shorts != null) { b.shorts = c.shorts; b.shortsT = Date.now(); save('base', base); }
+    if (!b) continue;
+    for (const f of ['shorts', 'video']) if (b[f] == null && c[f] != null) {
+      b[f] = c[f];
+      b[f + 'T'] = Date.now();
+      save('base', base);
+    }
   }
   const sum = f => list.reduce((n, c) => n + (c[f] || 0), 0);
-  if (list.length && list.every(c => c.shorts != null)) roll($('shorts'), sum('shorts'));
-  else $('shorts').textContent = '…';
+  const counted = list.length && list.every(c => c.video != null);
+  for (const [id, f] of [['views', 'video'], ['shorts', 'shorts']]) {
+    if (counted) roll($(id), sum(f)); else $(id).textContent = '…';
+  }
   $('shortsUp').textContent = growth(list, 'shorts');
   roll($('subs'), sum('subs'));
-  roll($('views'), sum('views'));
   $('subsUp').textContent = growth(list, 'subs');
-  $('viewsUp').textContent = growth(list, 'views');
+  $('viewsUp').textContent = growth(list, 'video');
   $('count').textContent = fmt(updates);
   $('last').textContent = lastOk ? 'Последнее: ' + clock(lastOk) : '';
 
@@ -457,11 +473,12 @@ function render() {
     }
     q('.info').textContent = [c.handle, 'видео: ' + fmt(c.videos)].filter(Boolean).join(', ');
     if (c.hidden) q('.s').textContent = 'скрыто'; else roll(q('.s'), c.subs);
-    roll(q('.v'), c.views);
-    if (c.shorts != null) roll(q('.h'), c.shorts); else q('.h').textContent = shortsBusy ? 'считаем…' : '…';
+    for (const [cls, f] of [['.v', 'video'], ['.h', 'shorts']]) {
+      if (c[f] != null) roll(q(cls), c[f]); else q(cls).textContent = shortsBusy ? 'считаем…' : '…';
+    }
     q('.hu').textContent = growth([c], 'shorts');
     q('.su').textContent = growth([c], 'subs');
-    q('.vu').textContent = growth([c], 'views');
+    q('.vu').textContent = growth([c], 'video');
   });
   renderSettings();
 }
@@ -470,7 +487,7 @@ function renderSettings() {
   $('interval').value = interval;
   $('keyState').textContent = key ? 'Ключ сохранён в этом браузере.' : 'Ключ останется только в этом браузере и отправляется только в YouTube API.';
   const perDay = Math.round(86400 / interval) * Math.max(1, Math.ceil(channels.length / 50));
-  $('quota').textContent = `Около ${fmt(perDay)} запросов в сутки и до 1\u00a0200 на Shorts при бесплатном лимите 10\u00a0000. Shorts пересчитываются раз в 10 минут или реже.`;
+  $('quota').textContent = `Около ${fmt(perDay)} запросов в сутки и до 1\u00a0200 на Shorts при бесплатном лимите 10\u00a0000. На каналах с Shorts просмотры видео и Shorts пересчитываются раз в 10 минут или реже.`;
   $('list').replaceChildren(...channels.map(c => {
     const li = document.createElement('li'), name = document.createElement('span'), b = document.createElement('button');
     name.textContent = c.title;

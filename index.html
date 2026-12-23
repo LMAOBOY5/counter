@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Счётчик каналов</title>
+<style>
+:root {
+  --deep: #0c3a45;
+  --sea: #1b6a72;
+  --foam: #f4fbf8;
+  --sun: #ffd48a;
+  --paper: #eaf3f0;
+  --card: #ffffff;
+  --ink: #12323a;
+  --muted: #52707a;
+  --line: #d5e4e0;
+  --up: #17704c;
+  --font: Bahnschrift, "DIN Alternate", "Roboto Condensed", "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 17px/1.4 var(--font); }
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid currentColor; outline-offset: 3px; }
+
+/* Главный экран */
+.hero {
+  min-height: 88vh; min-height: 88svh;
+  background: linear-gradient(175deg, var(--deep) 25%, var(--sea)); color: var(--foam);
+  border-radius: 0 0 clamp(24px, 3vw, 48px) clamp(24px, 3vw, 48px);
+  display: flex; flex-direction: column;
+  padding: 22px clamp(16px, 3.5vw, 64px) 28px;
+}
+.bar { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+.status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 24px; font-variant-numeric: tabular-nums; }
+.status b { font-weight: 600; }
+.timer { display: inline-flex; align-items: center; gap: 10px; }
+.ring {
+  width: 24px; height: 24px; border-radius: 50%;
+  background: conic-gradient(var(--sun) calc(var(--p, 0) * 1turn), rgb(244 251 248 / .22) 0);
+  -webkit-mask: radial-gradient(circle, transparent 7.5px, #000 8.5px); mask: radial-gradient(circle, transparent 7.5px, #000 8.5px);
+}
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.actions button { background: rgb(244 251 248 / .13); border: 0; border-radius: 999px; padding: 9px 18px; transition: background .2s; }
+.actions button:hover { background: rgb(244 251 248 / .25); }
+.notice { margin: 16px auto 0; padding: 10px 20px; background: rgb(244 251 248 / .13); border-radius: 14px; max-width: 100ch; text-align: center; text-wrap: balance; }
+.totals { flex: 1; display: flex; flex-direction: column; justify-content: center; gap: clamp(18px, 3.4vh, 48px); padding: 20px 0; }
+.total { container-type: inline-size; text-align: center; }
+.label { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: baseline; justify-content: center; font-size: clamp(19px, 1.9vw, 32px); margin-bottom: .15em; }
+.label h1, .label h2 { font: inherit; margin: 0; }
+.label span { color: var(--sun); }
+.big { font-weight: 600; line-height: 1; }
+/* Число само подбирает размер под ширину экрана: --w — его длина в em */
+#views { font-size: min(calc(100cqw / var(--w, 5)), 24vh); }
+#shorts, #subs { font-size: min(calc(76cqw / var(--w, 5)), 12vh); }
+
+/* Крутящиеся цифры */
+.roll { display: inline-flex; line-height: 1; white-space: nowrap; }
+.roll .d { display: block; width: .58em; height: 1em; overflow: hidden; text-align: center; }
+.roll .strip { display: block; transition: transform .9s cubic-bezier(.2,.8,.2,1); }
+.roll .strip span { display: block; height: 1em; }
+.roll .gap { width: .2em; }
+
+/* Каналы */
+.channels {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 18px;
+  padding: clamp(20px, 2.5vw, 40px) clamp(16px, 3.5vw, 64px) 64px;
+}
+.row { background: var(--card); border-radius: 22px; padding: 22px 24px 24px; display: grid; gap: 18px; align-content: start; }
+.who { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.who > :last-child { min-width: 0; }
+.avatar { flex: none; width: 54px; height: 54px; border-radius: 50%; background: var(--line); display: grid; place-items: center; overflow: hidden; font-size: 24px; font-weight: 600; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.name { font-size: 20px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; }
+.name a { color: inherit; text-decoration: none; }
+.name a:hover { text-decoration: underline; }
+.sub { color: var(--muted); font-size: 16px; }
+.num { font-weight: 600; line-height: 1.15; }
+.num.v { font-size: 42px; }
+.num.s, .num.h { font-size: 28px; }
+.up { color: var(--up); }
+
+/* Настройки */
+dialog { border: 0; border-radius: 24px; padding: 0; width: min(580px, calc(100vw - 24px)); max-height: 92vh; background: #fff; color: var(--ink); }
+dialog::backdrop { background: rgb(6 32 39 / .6); }
+.panel { padding: 28px; display: grid; gap: 24px; }
+.panel h2 { margin: 0; font-size: 27px; }
+.field { display: grid; gap: 7px; }
+.field > label { font-weight: 600; }
+.field input, .field select { width: 100%; min-width: 0; padding: 10px 14px; border: 1.5px solid #708d94; border-radius: 12px; background: #fff; }
+.inline { display: flex; gap: 8px; }
+.btn { background: var(--sea); color: #fff; border: 0; border-radius: 12px; padding: 10px 18px; white-space: nowrap; }
+.btn:hover { background: var(--deep); }
+.btn:disabled { opacity: .55; cursor: default; }
+.err { color: #ad2d1c; margin: 0; }
+.panel ol { margin: 6px 0 0; padding-left: 22px; }
+.panel a { color: var(--sea); }
+.list { list-style: none; margin: 0; padding: 0; }
+.list li { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.list button { background: none; border: 0; padding: 6px; text-decoration: underline; color: var(--sea); }
+
+@media (max-width: 760px) { .num.v { font-size: 36px; } .actions button { padding: 9px 14px; } }
+@media (prefers-reduced-motion: reduce) { .roll .strip { transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <section class="hero">
+    <div class="bar">
+      <div class="status">
+        <span class="timer"><i class="ring" id="progress"></i><span id="countdown">Загрузка…</span></span>
+        <span>Обновлений: <b id="count">0</b></span>
+        <span id="last"></span>
+      </div>
+      <div class="actions">
+        <button id="now">Обновить</button>
+        <button id="full">На весь экран</button>
+        <button id="open">Настройки</button>
+      </div>
+    </div>
+    <p class="notice" id="notice" role="status" hidden></p>
+    <div class="totals">
+      <div class="total">
+        <div class="label"><h1>Просмотры</h1><span id="viewsUp"></span></div>
+        <div class="big" id="views"></div>
+      </div>
+      <div class="total">
+        <div class="label"><h2>Из них Shorts</h2><span id="shortsUp"></span></div>
+        <div class="big" id="shorts"></div>
+      </div>
+      <div class="total">
+        <div class="label"><h2>Подписчики</h2><span id="subsUp"></span></div>
+        <div class="big" id="subs"></div>
+      </div>
+    </div>
+  </section>
+  <section class="channels" id="rows" aria-label="Каналы"></section>
+</main>
+
+<dialog id="settings" aria-labelledby="st">
+  <div class="panel">
+    <h2 id="st">Настройки</h2>
+    <form class="field" id="keyForm">
+      <label for="key">Ключ YouTube Data API</label>
+      <div class="inline">
+        <input id="key" type="password" autocomplete="off" spellcheck="false">
+        <button class="btn">Сохранить</button>
+      </div>
+      <p class="err" id="keyErr" role="alert" hidden></p>
+      <span class="sub" id="keyState"></span>
+      <details>
+        <summary>Как получить ключ бесплатно</summary>
+        <ol>
+          <li><a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Создайте проект</a> в Google Cloud: любое имя, кнопка Create. Хватит одного проекта на все каналы.</li>
+          <li>Откройте <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a>, проверьте, что сверху выбран этот проект, и нажмите Enable.</li>
+          <li>В разделе <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a> нажмите Create credentials, затем API key. В ограничениях ключа разрешите только YouTube Data API v3.</li>
+          <li>Вставьте ключ в поле выше. Каналы с других аккаунтов добавляйте по @имени, входить в них не нужно.</li>
+        </ol>
+      </details>
+    </form>
+    <form class="field" id="addForm">
+      <label for="add">Добавить канал</label>
+      <div class="inline">
+        <input id="add" placeholder="@имя или ссылка на канал" autocomplete="off" spellcheck="false">
+        <button class="btn" id="addBtn">Добавить</button>
+      </div>
+      <p class="err" id="addErr" role="alert" hidden></p>
+      <ul class="list" id="list"></ul>
+    </form>
+    <div class="field">
+      <label for="interval">Как часто обновлять</label>
+      <select id="interval">
+        <option value="10">Каждые 10 секунд</option>
+        <option value="15">Каждые 15 секунд</option>
+        <option value="30">Каждые 30 секунд</option>
+        <option value="60">Каждую минуту</option>
+        <option value="300">Каждые 5 минут</option>
+      </select>
+      <span class="sub" id="quota"></span>
+    </div>
+    <div><button class="btn" id="close">Готово</button></div>
+  </div>
+</dialog>
+
+<script>
+const $ = id => document.getElementById(id);
+const API = 'https://www.googleapis.com/youtube/v3/';
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem('ytc.' + k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem('ytc.' + k, JSON.stringify(v)); } catch {} };
+
+let key = load('key', '');
+let channels = load('channels', []);       // [{id, title}]
+let interval = load('interval', 15);
+let data = load('data', []);               // последние полученные данные
+let base = load('base', { day: '', ch: {} }); // первые значения за сегодня
+let updates = 0, lastOk = null, error = '', busy = false, deadline = 0, demo = null, again = false;
+let shorts = load('shorts', { next: 0, ch: {} }), shortsBusy = false, shortsRetry = 0, shortsError = '';
+const rows = new Map();
+
+const isDemo = () => !key || !channels.length;
+const fmt = n => String(n).replace(/\B(?=(\d{3})+$)/g, '\u00a0');
+const time = t => new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+const clock = t => new Date(t).toLocaleTimeString('ru-RU');
+
+function roll(el, n) {
+  const text = fmt(n);
+  let box = el.firstElementChild;
+  if (!box || box.children.length !== text.length) {
+    box = document.createElement('span');
+    box.className = 'roll';
+    box.setAttribute('role', 'img');
+    for (const c of text) {
+      const s = document.createElement('span');
+      if (c === '\u00a0') s.className = 'gap';
+      else {
+        s.className = 'd';
+        const strip = document.createElement('span');
+        strip.className = 'strip';
+        for (let i = 0; i < 10; i++) {
+          const x = document.createElement('span');
+          x.textContent = i;
+          strip.append(x);
+        }
+        s.append(strip);
+      }
+      box.append(s);
+    }
+    el.replaceChildren(box);
+    box.offsetWidth; // чтобы первая прокрутка тоже была плавной
+  }
+  box.setAttribute('aria-label', text);
+  [...text].forEach((c, i) => {
+    if (c !== '\u00a0') box.children[i].firstElementChild.style.transform = `translateY(-${c * 10}%)`;
+  });
+  const gaps = text.split('\u00a0').length - 1;
+  el.style.setProperty('--w', Math.max(2.2, (text.length - gaps) * .58 + gaps * .2 + .03));
+}
+
+/* ---------- YouTube API ---------- */
+async function call(resource, params) {
+  const q = new URLSearchParams({ maxResults: '50', ...params, key });
+  let res;
+  try { res = await fetch(`${API}${resource}?${q}`, { cache: 'no-store', signal: AbortSignal.timeout(15000) }); }
+  catch { throw new Error('Нет связи с YouTube. Проверьте интернет.'); }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const reason = body.error?.errors?.[0]?.reason || '';
+    const msg = body.error?.message || '';
+    if (reason === 'playlistNotFound') return { items: [] }; // на канале нет Shorts
+    if (/quota|rateLimit/i.test(reason)) throw new Error('Дневной лимит YouTube API исчерпан. Он сбрасывается в полночь по тихоокеанскому времени.');
+    if (/API key not valid/i.test(msg)) throw new Error('YouTube не принял ключ. Проверьте, что он скопирован целиком.');
+    if (reason === 'accessNotConfigured') throw new Error('Для этого ключа не включён YouTube Data API v3. Включите его в Google Cloud.');
+    if (res.status === 403) throw new Error('YouTube отклонил запрос. Проверьте ограничения ключа в Google Cloud.');
+    throw new Error(`YouTube вернул ошибку ${res.status}. Повторим при следующем обновлении.`);
+  }
+  return body;
+}
+
+async function api(params) {
+  const body = await call('channels', { part: 'snippet,statistics', ...params });
+  return (body.items || []).map(c => ({
+    id: c.id,
+    title: c.snippet.title,
+    handle: c.snippet.customUrl || '',
+    avatar: c.snippet.thumbnails?.medium?.url || c.snippet.thumbnails?.default?.url || '',
+    hidden: !!c.statistics.hiddenSubscriberCount,
+    subs: Number(c.statistics.subscriberCount || 0),
+    views: Number(c.statistics.viewCount || 0),
+    videos: Number(c.statistics.videoCount || 0),
+  }));
+}
+
+/* Shorts: готовой суммы в API нет, поэтому складываем просмотры всех роликов
+   из автоматического плейлиста Shorts канала (UUSH + id без «UC»). */
+async function countShorts(id) {
+  let views = 0, cost = 0, pageToken = '';
+  do {
+    const page = await call('playlistItems', { part: 'contentDetails', playlistId: 'UUSH' + id.slice(2), ...(pageToken && { pageToken }) });
+    cost++;
+    const ids = (page.items || []).map(i => i.contentDetails.videoId);
+    if (ids.length) {
+      const v = await call('videos', { part: 'statistics', id: ids.join(',') });
+      cost++;
+      for (const x of v.items || []) views += Number(x.statistics.viewCount || 0);
+    }
+    pageToken = page.nextPageToken || '';
+  } while (pageToken);
+  return { views, cost };
+}
+
+async function refreshShorts() {
+  if (shortsBusy || isDemo() || Date.now() < shortsRetry) return;
+  const due = Date.now() >= shorts.next;
+  const todo = channels.filter(c => due || !shorts.ch[c.id]);
+  if (!todo.length) return;
+  shortsBusy = true;
+  try {
+    for (const c of todo) {
+      shorts.ch[c.id] = await countShorts(c.id);
+      save('shorts', shorts);
+      render();
+    }
+    // Не чаще раза в 10 минут и не больше ~1200 запросов в сутки
+    const cost = channels.reduce((n, c) => n + (shorts.ch[c.id]?.cost || 0), 0);
+    if (due) shorts.next = Date.now() + Math.max(600, cost * 86400 / 1200) * 1000;
+    save('shorts', shorts);
+    shortsError = '';
+  } catch (e) {
+    shortsError = 'Shorts не обновились. ' + e.message;
+    shortsRetry = Date.now() + 600000;
+  }
+  shortsBusy = false;
+  render();
+}
+
+function parseChannel(text) {
+  let s = text.trim();
+  try { s = decodeURIComponent(s); } catch {}
+  const id = s.match(/(?:^|\/)(UC[\w-]{22})(?=$|[/?#])/);
+  if (id) return { id: id[1] };
+  const user = s.match(/youtube\.com\/user\/([^/?#\s]+)/i);
+  if (user) return { forUsername: user[1] };
+  const at = s.match(/(?:^|\/)@([^/?#\s]+)/);
+  if (at) return { forHandle: '@' + at[1] };
+  if (/^[^\s/?#:]+$/.test(s)) return { forHandle: '@' + s };
+  return null;
+}
+
+/* ---------- Демо ---------- */
+function demoData() {
+  const rnd = n => Math.floor(Math.random() * n);
+  if (!demo) demo = [
+    ['Пример: основной канал', 1284310, 342918774, 612, 120450218],
+    ['Пример: игровой канал', 486920, 98412055, 1140, 21305877],
+    ['Пример: влог', 92415, 11830442, 208, 1902336],
+    ['Пример: Shorts', 27108, 45216390, 875, 44870125],
+  ].map(([title, subs, views, videos, shorts], i) => ({ id: 'demo' + i, title, handle: '', avatar: '', subs, views, videos, shorts }));
+  else demo = demo.map(c => { const h = rnd(900); return { ...c, subs: c.subs + rnd(9), shorts: c.shorts + h, views: c.views + h + rnd(1500) }; });
+  return demo;
+}
+
+/* ---------- Обновление ---------- */
+function track(list) {
+  const day = new Date().toDateString();
+  if (base.day !== day) base = { day, ch: {} };
+  for (const c of list) base.ch[c.id] ??= { subs: c.subs, views: c.views, t: Date.now() };
+  save('base', base);
+}
+
+async function refresh() {
+  if (busy) return;
+  busy = true;
+  $('now').disabled = true;
+  const wasDemo = isDemo();
+  try {
+    if (wasDemo) data = demoData();
+    else {
+      const ids = channels.map(c => c.id), got = [];
+      for (let i = 0; i < ids.length; i += 50) got.push(...await api({ id: ids.slice(i, i + 50).join(',') }));
+      const missing = channels.filter(c => !got.some(g => g.id === c.id));
+      data = got.filter(g => channels.some(c => c.id === g.id));
+      save('data', data);
+      track(data);
+      error = missing.length ? 'YouTube не вернул данные: ' + missing.map(c => c.title).join(', ') + '.' : '';
+    }
+    if (wasDemo) error = '';
+    updates++;
+    lastOk = Date.now();
+  } catch (e) {
+    error = e.message;
+  }
+  busy = false;
+  $('now').disabled = false;
+  deadline = Date.now() + (isDemo() ? 5 : interval) * 1000;
+  render();
+  if (!error) refreshShorts();
+  if (again) { again = false; restart(); }
+}
+
+function restart() { // после смены ключа или списка каналов
+  if (isDemo()) data = [];
+  else data = load('data', []).filter(d => channels.some(c => c.id === d.id));
+  error = shortsError = '';
+  shortsRetry = 0;
+  if (busy) again = true; else refresh();
+}
+
+/* ---------- Отрисовка ---------- */
+function growth(list, field) {
+  let sum = 0, since = Infinity;
+  for (const c of list) {
+    const b = base.ch[c.id];
+    if (!b || b[field] == null || c[field] == null) continue;
+    sum += c[field] - b[field];
+    since = Math.min(since, field === 'shorts' ? b.shortsT : b.t);
+  }
+  return sum ? `${sum > 0 ? '+' : '−'}${fmt(Math.abs(sum))} с ${time(since)}` : '';
+}
+
+function makeRow(c) {
+  const el = document.createElement('article');
+  el.className = 'row';
+  el.innerHTML = `<div class="who"><div class="avatar"></div><div><div class="name"></div><div class="sub info"></div></div></div>
+    <div><div class="num v"></div><div class="sub">просмотров <span class="up vu"></span></div></div>
+    <div><div class="num h"></div><div class="sub">из них Shorts <span class="up hu"></span></div></div>
+    <div><div class="num s"></div><div class="sub">подписчиков <span class="up su"></span></div></div>`;
+  const av = el.querySelector('.avatar');
+  av.textContent = c.title.replace(/^Пример: /, '').charAt(0).toUpperCase();
+  if (c.avatar) {
+    const img = new Image();
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.onload = () => av.replaceChildren(img);
+    img.src = c.avatar;
+  }
+  return el;
+}
+
+function render() {
+  const list = data.map(c => ({ ...c, shorts: c.shorts ?? shorts.ch[c.id]?.views })).sort((a, b) => b.views - a.views);
+  for (const c of list) { // точка отсчёта прироста Shorts
+    const b = base.ch[c.id];
+    if (b && b.shorts == null && c.shorts != null) { b.shorts = c.shorts; b.shortsT = Date.now(); save('base', base); }
+  }
+  const sum = f => list.reduce((n, c) => n + (c[f] || 0), 0);
+  if (list.length && list.every(c => c.shorts != null)) roll($('shorts'), sum('shorts'));
+  else $('shorts').textContent = '…';
+  $('shortsUp').textContent = growth(list, 'shorts');
+  roll($('subs'), sum('subs'));
+  roll($('views'), sum('views'));
+  $('subsUp').textContent = growth(list, 'subs');
+  $('viewsUp').textContent = growth(list, 'views');
+  $('count').textContent = fmt(updates);
+  $('last').textContent = lastOk ? 'Последнее: ' + clock(lastOk) : '';
+
+  let note = error || shortsError;
+  if (isDemo()) note = 'Это демо с выдуманными цифрами. ' +
+    (!key ? 'Откройте «Настройки», вставьте ключ YouTube API и добавьте свои каналы.' : 'Добавьте свои каналы в «Настройках».');
+  $('notice').textContent = note;
+  $('notice').hidden = !note;
+
+  for (const [id, el] of rows) if (!list.some(c => c.id === id)) { el.remove(); rows.delete(id); }
+  list.forEach((c, i) => {
+    let el = rows.get(c.id);
+    if (!el) rows.set(c.id, el = makeRow(c));
+    if ($('rows').children[i] !== el) $('rows').insertBefore(el, $('rows').children[i] || null);
+    const q = s => el.querySelector(s);
+    if (c.id.startsWith('demo')) q('.name').textContent = c.title;
+    else {
+      const a = document.createElement('a');
+      a.href = 'https://www.youtube.com/channel/' + encodeURIComponent(c.id);
+      a.target = '_blank'; a.rel = 'noopener';
+      a.textContent = c.title;
+      q('.name').replaceChildren(a);
+    }
+    q('.info').textContent = [c.handle, 'видео: ' + fmt(c.videos)].filter(Boolean).join(', ');
+    if (c.hidden) q('.s').textContent = 'скрыто'; else roll(q('.s'), c.subs);
+    roll(q('.v'), c.views);
+    if (c.shorts != null) roll(q('.h'), c.shorts); else q('.h').textContent = shortsBusy ? 'считаем…' : '…';
+    q('.hu').textContent = growth([c], 'shorts');
+    q('.su').textContent = growth([c], 'subs');
+    q('.vu').textContent = growth([c], 'views');
+  });
+  renderSettings();
+}
+
+function renderSettings() {
+  $('interval').value = interval;
+  $('keyState').textContent = key ? 'Ключ сохранён в этом браузере.' : 'Ключ останется только в этом браузере и отправляется только в YouTube API.';
+  const perDay = Math.round(86400 / interval) * Math.max(1, Math.ceil(channels.length / 50));
+  $('quota').textContent = `Около ${fmt(perDay)} запросов в сутки и до 1\u00a0200 на Shorts при бесплатном лимите 10\u00a0000. Shorts пересчитываются раз в 10 минут или реже.`;
+  $('list').replaceChildren(...channels.map(c => {
+    const li = document.createElement('li'), name = document.createElement('span'), b = document.createElement('button');
+    name.textContent = c.title;
+    b.type = 'button';
+    b.textContent = 'Убрать';
+    b.setAttribute('aria-label', 'Убрать ' + c.title);
+    b.onclick = () => {
+      channels = channels.filter(x => x.id !== c.id);
+      save('channels', channels);
+      renderSettings();
+      restart();
+    };
+    li.append(name, b);
+    return li;
+  }));
+}
+
+const showErr = (id, msg) => { $(id).textContent = msg; $(id).hidden = !msg; };
+
+/* ---------- События ---------- */
+$('keyForm').onsubmit = e => {
+  e.preventDefault();
+  const v = $('key').value.trim();
+  if (!v) return showErr('keyErr', 'Вставьте ключ в поле.');
+  showErr('keyErr', '');
+  showErr('addErr', '');
+  key = v;
+  save('key', key);
+  $('key').value = '';
+  renderSettings();
+  restart();
+};
+
+$('addForm').onsubmit = async e => {
+  e.preventDefault();
+  showErr('addErr', '');
+  if (!key) return showErr('addErr', 'Сначала сохраните ключ API.');
+  const p = parseChannel($('add').value);
+  if (!p) return showErr('addErr', 'Введите @имя канала или ссылку вида youtube.com/@имя.');
+  $('addBtn').disabled = true;
+  try {
+    const [c] = await api(p);
+    if (!c) throw new Error('Канал не найден. Проверьте имя или ссылку.');
+    if (channels.some(x => x.id === c.id)) throw new Error('Этот канал уже добавлен.');
+    channels.push({ id: c.id, title: c.title });
+    save('channels', channels);
+    $('add').value = '';
+    renderSettings();
+    restart();
+  } catch (err) { showErr('addErr', err.message); }
+  $('addBtn').disabled = false;
+};
+
+$('interval').onchange = e => {
+  interval = Number(e.target.value);
+  save('interval', interval);
+  if (!isDemo()) deadline = Date.now() + interval * 1000;
+  renderSettings();
+};
+$('open').onclick = () => { showErr('keyErr', ''); showErr('addErr', ''); $('settings').showModal(); };
+$('close').onclick = () => $('settings').close();
+$('now').onclick = refresh;
+$('full').onclick = () => document.fullscreenElement
+  ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+
+// В полноэкранном режиме не даём монитору гаснуть
+let lock = null;
+async function keepAwake() {
+  if (document.fullscreenElement && !document.hidden) { try { lock = await navigator.wakeLock.request('screen'); } catch {} }
+  else { lock?.release().catch(() => {}); lock = null; }
+}
+document.addEventListener('fullscreenchange', () => {
+  $('full').textContent = document.fullscreenElement ? 'Свернуть' : 'На весь экран';
+  keepAwake();
+});
+document.addEventListener('visibilitychange', keepAwake);
+
+setInterval(() => {
+  const left = Math.max(0, deadline - Date.now());
+  const total = (isDemo() ? 5 : interval) * 1000;
+  $('progress').style.setProperty('--p', Math.min(1, left / total));
+  $('countdown').textContent = busy ? 'Обновляем…' : `Обновление через ${Math.ceil(left / 1000)} с`;
+  if (!left && !busy && !document.hidden) refresh(); // в скрытой вкладке лимит не тратим
+}, 200);
+
+if (isDemo()) data = [];
+restart();
+</script>
+</body>
+</html>

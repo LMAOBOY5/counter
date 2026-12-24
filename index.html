@@ -197,9 +197,9 @@ let key = load('key', '');
 let channels = load('channels', []);       // [{id, title}]
 let interval = load('interval', 15);
 let data = load('data', []);               // последние полученные данные
-let base = load('base', { day: '', ch: {} }); // первые значения за сегодня
+let base = load('base2', { day: '', ch: {} }); // первые значения за сегодня
 let updates = 0, lastOk = load('lastOk', null), error = '', busy = false, deadline = 0, demo = null, again = false;
-let shorts = load('shorts', { next: 0, ch: {} }), shortsBusy = false, shortsRetry = 0, shortsError = '';
+let vids = load('vids', { listNext: 0, statNext: 0, ch: {}, stat: {} }), vidsBusy = false, vidsRetry = 0, vidsError = '';
 const rows = new Map();
 
 const isDemo = () => !key || !channels.length;
@@ -275,49 +275,59 @@ async function api(params) {
   }));
 }
 
-/* Shorts: готовой суммы в API нет, поэтому складываем просмотры всех роликов
-   из автоматического плейлиста Shorts канала (UUSH + id без «UC»). */
-async function countShorts(id) {
-  let views = 0, cost = 0, pageToken = '';
+/* Просмотры: общий счётчик канала в API сильно отстаёт, поэтому складываем
+   просмотры роликов. Все ролики лежат в плейлисте UU…, Shorts ещё и в UUSH…
+   Списки роликов читаем редко, а их просмотры часто: до 50 роликов за запрос. */
+async function listIds(prefix, id) {
+  const ids = [];
+  let cost = 0, pageToken = '';
   do {
-    const page = await call('playlistItems', { part: 'contentDetails', playlistId: 'UUSH' + id.slice(2), ...(pageToken && { pageToken }) });
+    const page = await call('playlistItems', { part: 'contentDetails', playlistId: prefix + id.slice(2), ...(pageToken && { pageToken }) });
     cost++;
-    const ids = (page.items || []).map(i => i.contentDetails.videoId);
-    if (ids.length) {
-      const v = await call('videos', { part: 'statistics', id: ids.join(',') });
-      cost++;
-      for (const x of v.items || []) views += Number(x.statistics.viewCount || 0);
-    }
+    for (const i of page.items || []) ids.push(i.contentDetails.videoId);
     pageToken = page.nextPageToken || '';
   } while (pageToken);
-  return { views, cost };
+  return { ids, cost };
 }
 
-async function refreshShorts() {
-  if (shortsBusy || isDemo() || Date.now() < shortsRetry) return;
-  const due = Date.now() >= shorts.next;
-  const todo = channels.filter(c => due || shorts.ch[c.id]?.video == null);
-  if (!todo.length) return;
-  shortsBusy = true;
+const LIST_BUDGET = 600; // запросов в сутки на списки роликов
+function statEvery() { // секунд между обновлениями просмотров, чтобы уложиться в лимит 10 000
+  const n = channels.reduce((k, c) => k + (vids.ch[c.id]?.long.length || 0) + (vids.ch[c.id]?.short.length || 0), 0);
+  const left = Math.max(400, 9700 - LIST_BUDGET - 86400 / interval * Math.max(1, Math.ceil(channels.length / 50)));
+  return Math.ceil(n / 50) * 86400 / left;
+}
+
+async function refreshVideos() {
+  if (vidsBusy || isDemo() || Date.now() < vidsRetry) return;
+  const due = Date.now() >= vids.listNext;
+  const list = [...channels];
+  const todo = list.filter(c => due || !vids.ch[c.id]);
+  if (!todo.length && Date.now() < vids.statNext) return;
+  vidsBusy = true;
   try {
     for (const c of todo) {
-      const got = await countShorts(c.id);
-      // Просмотры видео = все просмотры канала минус Shorts, снятые в один момент
-      got.video = Math.max(0, (data.find(d => d.id === c.id)?.views || 0) - got.views);
-      shorts.ch[c.id] = got;
-      save('shorts', shorts);
-      render();
+      const all = await listIds('UU', c.id), sh = await listIds('UUSH', c.id), isShort = new Set(sh.ids);
+      vids.ch[c.id] = { long: all.ids.filter(v => !isShort.has(v)), short: sh.ids, cost: all.cost + sh.cost };
     }
-    // Не чаще раза в 10 минут и не больше ~1200 запросов в сутки
-    const cost = channels.reduce((n, c) => n + (shorts.ch[c.id]?.cost || 0), 0);
-    if (due) shorts.next = Date.now() + Math.max(600, cost * 86400 / 1200) * 1000;
-    save('shorts', shorts);
-    shortsError = '';
+    if (due) {
+      const cost = list.reduce((n, c) => n + vids.ch[c.id].cost, 0);
+      vids.listNext = Date.now() + Math.max(1800, cost * 86400 / LIST_BUDGET) * 1000;
+    }
+    const ids = list.flatMap(c => [...vids.ch[c.id].long, ...vids.ch[c.id].short]), views = {};
+    for (let i = 0; i < ids.length; i += 50) {
+      const page = await call('videos', { part: 'statistics', id: ids.slice(i, i + 50).join(',') });
+      for (const v of page.items || []) views[v.id] = Number(v.statistics.viewCount || 0);
+    }
+    const total = a => a.reduce((n, v) => n + (views[v] || 0), 0);
+    for (const c of list) vids.stat[c.id] = { video: total(vids.ch[c.id].long), shorts: total(vids.ch[c.id].short) };
+    vids.statNext = Date.now() + statEvery() * 1000;
+    save('vids', vids);
+    vidsError = '';
   } catch (e) {
-    shortsError = 'Shorts не обновились. ' + e.message;
-    shortsRetry = Date.now() + 600000;
+    vidsError = 'Просмотры не обновились. ' + e.message;
+    vidsRetry = Date.now() + 300000;
   }
-  shortsBusy = false;
+  vidsBusy = false;
   render();
 }
 
@@ -352,7 +362,7 @@ function track(list) {
   const day = new Date().toDateString();
   if (base.day !== day) base = { day, ch: {} };
   for (const c of list) base.ch[c.id] ??= { subs: c.subs, views: c.views, t: Date.now() };
-  save('base', base);
+  save('base2', base);
 }
 
 async function refresh() {
@@ -360,6 +370,7 @@ async function refresh() {
   busy = true;
   $('now').disabled = true;
   const wasDemo = isDemo();
+  let ok = false;
   try {
     if (wasDemo) data = demoData();
     else {
@@ -372,6 +383,7 @@ async function refresh() {
       error = missing.length ? 'YouTube не вернул данные: ' + missing.map(c => c.title).join(', ') + '.' : '';
     }
     if (wasDemo) error = '';
+    ok = true;
     updates++;
     lastOk = Date.now();
     if (!wasDemo) save('lastOk', lastOk);
@@ -382,15 +394,15 @@ async function refresh() {
   $('now').disabled = false;
   deadline = Date.now() + (isDemo() ? 5 : interval) * 1000;
   render();
-  if (!error) refreshShorts();
+  if (ok) refreshVideos();
   if (again) { again = false; restart(); }
 }
 
 function restart() { // после смены ключа или списка каналов
   if (isDemo()) data = [];
   else data = load('data', []).filter(d => channels.some(c => c.id === d.id));
-  error = shortsError = '';
-  shortsRetry = 0;
+  error = vidsError = '';
+  vidsRetry = 0;
   if (data.length) render(); // сразу показываем прошлые цифры, свежие придут следом
   if (busy) again = true; else refresh();
 }
@@ -430,11 +442,7 @@ function makeRow(c) {
 function render() {
   const list = data.map(c => {
     if (c.shorts != null) return { ...c, video: c.views - c.shorts }; // демо
-    const sh = shorts.ch[c.id];
-    if (sh?.video == null) return c;
-    // Без Shorts цифра живая. С Shorts обе меняются вместе при пересчёте,
-    // иначе новые просмотры Shorts временно попадали бы в просмотры видео.
-    return { ...c, shorts: sh.views, video: sh.views ? sh.video : c.views };
+    return { ...c, ...vids.stat[c.id] };
   }).sort((a, b) => (b.video ?? b.views) - (a.video ?? a.views));
   for (const c of list) { // точка отсчёта прироста
     const b = base.ch[c.id];
@@ -442,7 +450,7 @@ function render() {
     for (const f of ['shorts', 'video']) if (b[f] == null && c[f] != null) {
       b[f] = c[f];
       b[f + 'T'] = Date.now();
-      save('base', base);
+      save('base2', base);
     }
   }
   const sum = f => list.reduce((n, c) => n + (c[f] || 0), 0);
@@ -459,7 +467,7 @@ function render() {
   $('count').textContent = fmt(updates);
   $('last').textContent = lastOk ? 'Последнее: ' + clock(lastOk) : '';
 
-  let note = error || shortsError;
+  let note = error || vidsError;
   if (isDemo()) note = 'Это демо с выдуманными цифрами. ' +
     (!key ? 'Откройте «Настройки», вставьте ключ YouTube API и добавьте свои каналы.' : 'Добавьте свои каналы в «Настройках».');
   $('notice').textContent = note;
@@ -494,8 +502,8 @@ function render() {
 function renderSettings() {
   $('interval').value = interval;
   $('keyState').textContent = key ? 'Ключ сохранён в этом браузере.' : 'Ключ останется только в этом браузере и отправляется только в YouTube API.';
-  const perDay = Math.round(86400 / interval) * Math.max(1, Math.ceil(channels.length / 50));
-  $('quota').textContent = `Около ${fmt(perDay)} запросов в сутки и до 1\u00a0200 на Shorts при бесплатном лимите 10\u00a0000. На каналах с Shorts просмотры видео и Shorts пересчитываются раз в 10 минут или реже.`;
+  const every = Math.max(interval, statEvery());
+  $('quota').textContent = `Просмотры при этом обновляются примерно раз в ${every < 90 ? Math.round(every) + ' с' : Math.round(every / 60) + ' мин'}, чтобы хватило бесплатного лимита YouTube. Новые ролики появляются в подсчёте в течение получаса.`;
   $('list').replaceChildren(...channels.map(c => {
     const li = document.createElement('li'), name = document.createElement('span'), b = document.createElement('button');
     name.textContent = c.title;
@@ -552,12 +560,13 @@ $('addForm').onsubmit = async e => {
 $('interval').onchange = e => {
   interval = Number(e.target.value);
   save('interval', interval);
+  vids.statNext = 0;
   if (!isDemo()) deadline = Date.now() + interval * 1000;
   renderSettings();
 };
 $('open').onclick = () => { showErr('keyErr', ''); showErr('addErr', ''); $('settings').showModal(); };
 $('close').onclick = () => $('settings').close();
-$('now').onclick = refresh;
+$('now').onclick = () => { vids.statNext = 0; refresh(); };
 $('full').onclick = () => document.fullscreenElement
   ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
 

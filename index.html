@@ -36,6 +36,7 @@ button { cursor: pointer; }
 .bar { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
 .status { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 24px; font-variant-numeric: tabular-nums; }
 .status b { font-weight: 600; }
+#countdown { min-width: 11.6em; }
 .timer { display: inline-flex; align-items: center; gap: 10px; }
 .ring {
   width: 24px; height: 24px; border-radius: 50%;
@@ -51,7 +52,8 @@ button { cursor: pointer; }
 .label { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: baseline; justify-content: center; font-size: clamp(19px, 1.9vw, 32px); margin-bottom: .15em; }
 .label h1, .label h2 { font: inherit; margin: 0; }
 .label span { color: var(--sun); }
-.big { font-weight: 600; line-height: 1; }
+.big { font-weight: 600; line-height: 1; height: 1em; } /* место занято и до загрузки, подписи не прыгают */
+.wait { opacity: .35; }
 /* Число само подбирает размер под ширину экрана: --w — его длина в em */
 #views { font-size: min(calc(100cqw / var(--w, 5)), 24vh); }
 #shorts, #subs { font-size: min(calc(76cqw / var(--w, 5)), 12vh); }
@@ -61,6 +63,7 @@ button { cursor: pointer; }
 .roll .d { display: block; width: .58em; height: 1em; overflow: hidden; text-align: center; }
 .roll .strip { display: block; transition: transform .9s cubic-bezier(.2,.8,.2,1); }
 .roll .strip span { display: block; height: 1em; }
+.roll.still .strip { transition: none; }
 .roll .gap { width: .2em; }
 
 /* Каналы */
@@ -124,15 +127,15 @@ dialog::backdrop { background: rgb(6 32 39 / .6); }
     <div class="totals">
       <div class="total">
         <div class="label"><h1>Просмотры видео</h1><span id="viewsUp"></span></div>
-        <div class="big" id="views"></div>
+        <div class="big wait" id="views">–</div>
       </div>
       <div class="total">
         <div class="label"><h2>Просмотры Shorts</h2><span id="shortsUp"></span></div>
-        <div class="big" id="shorts"></div>
+        <div class="big wait" id="shorts">–</div>
       </div>
       <div class="total">
         <div class="label"><h2>Подписчики</h2><span id="subsUp"></span></div>
-        <div class="big" id="subs"></div>
+        <div class="big wait" id="subs">–</div>
       </div>
     </div>
   </section>
@@ -195,21 +198,22 @@ let channels = load('channels', []);       // [{id, title}]
 let interval = load('interval', 15);
 let data = load('data', []);               // последние полученные данные
 let base = load('base', { day: '', ch: {} }); // первые значения за сегодня
-let updates = 0, lastOk = null, error = '', busy = false, deadline = 0, demo = null, again = false;
+let updates = 0, lastOk = load('lastOk', null), error = '', busy = false, deadline = 0, demo = null, again = false;
 let shorts = load('shorts', { next: 0, ch: {} }), shortsBusy = false, shortsRetry = 0, shortsError = '';
 const rows = new Map();
 
 const isDemo = () => !key || !channels.length;
 const fmt = n => String(n).replace(/\B(?=(\d{3})+$)/g, '\u00a0');
 const time = t => new Date(t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-const clock = t => new Date(t).toLocaleTimeString('ru-RU');
+const clock = t => new Date(t).toDateString() === new Date().toDateString()
+  ? new Date(t).toLocaleTimeString('ru-RU') : new Date(t).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
 
 function roll(el, n) {
   const text = fmt(n);
   let box = el.firstElementChild;
   if (!box || box.children.length !== text.length) {
     box = document.createElement('span');
-    box.className = 'roll';
+    box.className = 'roll still'; // новое число ставим сразу, крутим только изменения
     box.setAttribute('role', 'img');
     for (const c of text) {
       const s = document.createElement('span');
@@ -228,8 +232,7 @@ function roll(el, n) {
       box.append(s);
     }
     el.replaceChildren(box);
-    box.offsetWidth; // чтобы первая прокрутка тоже была плавной
-  }
+  } else box.classList.remove('still');
   box.setAttribute('aria-label', text);
   [...text].forEach((c, i) => {
     if (c !== '\u00a0') box.children[i].firstElementChild.style.transform = `translateY(-${c * 10}%)`;
@@ -371,6 +374,7 @@ async function refresh() {
     if (wasDemo) error = '';
     updates++;
     lastOk = Date.now();
+    if (!wasDemo) save('lastOk', lastOk);
   } catch (e) {
     error = e.message;
   }
@@ -387,11 +391,13 @@ function restart() { // после смены ключа или списка к�
   else data = load('data', []).filter(d => channels.some(c => c.id === d.id));
   error = shortsError = '';
   shortsRetry = 0;
+  if (data.length) render(); // сразу показываем прошлые цифры, свежие придут следом
   if (busy) again = true; else refresh();
 }
 
 /* ---------- Отрисовка ---------- */
 function growth(list, field) {
+  if (base.day !== new Date().toDateString()) return ''; // вчерашний прирост не показываем
   let sum = 0, since = Infinity;
   for (const c of list) {
     const b = base.ch[c.id];
@@ -442,10 +448,12 @@ function render() {
   const sum = f => list.reduce((n, c) => n + (c[f] || 0), 0);
   const counted = list.length && list.every(c => c.video != null);
   for (const [id, f] of [['views', 'video'], ['shorts', 'shorts']]) {
-    if (counted) roll($(id), sum(f)); else $(id).textContent = '…';
+    if (counted) roll($(id), sum(f)); else $(id).textContent = '–';
+    $(id).classList.toggle('wait', !counted);
   }
   $('shortsUp').textContent = growth(list, 'shorts');
   roll($('subs'), sum('subs'));
+  $('subs').classList.remove('wait');
   $('subsUp').textContent = growth(list, 'subs');
   $('viewsUp').textContent = growth(list, 'video');
   $('count').textContent = fmt(updates);
@@ -474,7 +482,7 @@ function render() {
     q('.info').textContent = [c.handle, 'видео: ' + fmt(c.videos)].filter(Boolean).join(', ');
     if (c.hidden) q('.s').textContent = 'скрыто'; else roll(q('.s'), c.subs);
     for (const [cls, f] of [['.v', 'video'], ['.h', 'shorts']]) {
-      if (c[f] != null) roll(q(cls), c[f]); else q(cls).textContent = shortsBusy ? 'считаем…' : '…';
+      if (c[f] != null) roll(q(cls), c[f]); else q(cls).textContent = '–';
     }
     q('.hu').textContent = growth([c], 'shorts');
     q('.su').textContent = growth([c], 'subs');

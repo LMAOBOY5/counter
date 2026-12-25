@@ -68,7 +68,7 @@ button { cursor: pointer; }
 
 /* Каналы */
 .channels {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 18px;
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(290px, (100% - 54px) / 4)), 1fr)); gap: 18px; /* не больше 4 в ряд */
   padding: clamp(20px, 2.5vw, 40px) clamp(16px, 3.5vw, 64px) 64px;
 }
 .row { background: var(--card); border-radius: 22px; padding: 22px 24px 24px; display: grid; gap: 18px; align-content: start; }
@@ -104,6 +104,14 @@ dialog::backdrop { background: rgb(6 32 39 / .6); }
 .list li { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .list button { background: none; border: 0; padding: 6px; text-decoration: underline; color: var(--sea); }
 
+@media (min-width: 1600px) { /* на больших экранах карточки шире, цифры и текст крупнее */
+  .row { padding: 28px 30px 30px; }
+  .avatar { width: 68px; height: 68px; }
+  .name { font-size: 25px; }
+  .sub { font-size: 19px; }
+  .num.v { font-size: 56px; }
+  .num.s, .num.h { font-size: 36px; }
+}
 @media (max-width: 760px) { .num.v { font-size: 36px; } .actions button { padding: 9px 14px; } }
 @media (prefers-reduced-motion: reduce) { .roll .strip { transition: none; } }
 </style>
